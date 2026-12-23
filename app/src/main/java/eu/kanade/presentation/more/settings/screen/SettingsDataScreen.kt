@@ -121,45 +121,45 @@ data object SettingsDataScreen : SearchableSettings {
         val autoSync by syncPreferences.autoSync.collectAsState()
 
         return Preference.PreferenceGroup(
-            title = "Sync (SyncYomi)",
+            title = stringResource(MR.strings.sync_group_title),
             preferenceItems = listOf(
                 Preference.PreferenceItem.EditTextPreference(
                     preference = syncPreferences.serverUrl,
-                    title = "Server address",
+                    title = stringResource(MR.strings.sync_server_address),
                 ),
                 Preference.PreferenceItem.EditTextPreference(
                     preference = syncPreferences.apiKey,
-                    title = "API key",
-                    subtitle = "From the SyncYomi web page",
+                    title = stringResource(MR.strings.sync_api_key),
+                    subtitle = stringResource(MR.strings.sync_api_key_summary),
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = syncPreferences.autoSync,
-                    title = "Sync automatically",
-                    subtitle = "After changes, when you open or leave the app, and in the background",
+                    title = stringResource(MR.strings.sync_automatically),
+                    subtitle = stringResource(MR.strings.sync_automatically_summary),
                 ),
                 Preference.PreferenceItem.ListPreference(
                     preference = syncPreferences.syncInterval,
                     entries = mapOf(
                         0 to stringResource(MR.strings.off),
-                        15 to "Every 15 minutes",
-                        30 to "Every 30 minutes",
-                        60 to "Every hour",
-                        180 to "Every 3 hours",
-                        360 to "Every 6 hours",
-                        720 to "Every 12 hours",
-                        1440 to "Once a day",
+                        15 to stringResource(MR.strings.sync_every_15min),
+                        30 to stringResource(MR.strings.sync_every_30min),
+                        60 to stringResource(MR.strings.sync_every_hour),
+                        180 to stringResource(MR.strings.sync_every_3hour),
+                        360 to stringResource(MR.strings.update_6hour),
+                        720 to stringResource(MR.strings.update_12hour),
+                        1440 to stringResource(MR.strings.update_24hour),
                     ),
-                    title = "Background sync interval",
+                    title = stringResource(MR.strings.sync_interval),
                     visible = autoSync,
                 ),
                 Preference.PreferenceItem.SwitchPreference(
                     preference = syncPreferences.legacySync,
-                    title = "Legacy sync (v1)",
-                    subtitle = "For servers older than SyncYomi 1.9. This device does the merging.",
+                    title = stringResource(MR.strings.sync_legacy),
+                    subtitle = stringResource(MR.strings.sync_legacy_summary),
                 ),
                 Preference.PreferenceItem.TextPreference(
-                    title = "Sync now",
-                    subtitle = lastResult.ifEmpty { "Not synced yet" },
+                    title = stringResource(MR.strings.sync_now),
+                    subtitle = lastResult.ifEmpty { stringResource(MR.strings.sync_never) },
                     onClick = { SyncWorker.start(context.workManager) },
                 ),
             ),

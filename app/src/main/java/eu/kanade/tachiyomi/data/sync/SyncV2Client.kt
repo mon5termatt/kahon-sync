@@ -6,6 +6,9 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 
+/** The server is too old for protocol v2. */
+class SyncV2UnsupportedException : IOException("The server has no sync v2")
+
 /** How this device appears in the server's web UI. [id] has to stay the same between syncs. */
 class SyncDevice(val id: String, val name: String, val appVersion: String)
 
@@ -31,7 +34,7 @@ class SyncV2Client(
 
     fun checkSupported() {
         client.newCall(request("capabilities").build()).execute().use { response ->
-            if (response.code == HTTP_NOT_FOUND) throw IOException("This server has no sync v2, turn on legacy sync")
+            if (response.code == HTTP_NOT_FOUND) throw SyncV2UnsupportedException()
             if (!response.isSuccessful) throw IOException("Server check failed with HTTP ${response.code}")
         }
     }

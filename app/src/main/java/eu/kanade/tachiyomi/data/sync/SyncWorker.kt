@@ -37,10 +37,13 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okio.buffer
 import okio.gzip
 import okio.source
+import tachiyomi.core.common.i18n.pluralStringResource
+import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.backup.model.RestoreMerge
 import tachiyomi.domain.backup.repository.SyncStateRepository
 import tachiyomi.domain.sync.SyncPreferences
+import tachiyomi.i18n.MR
 import java.io.File
 import java.io.IOException
 import java.text.DateFormat
@@ -88,13 +91,18 @@ class SyncWorker(private val context: Context, workerParams: WorkerParameters) :
         return try {
             // Opening the app, leaving it, the timer and the button can all ask at once
             running.withLock { withContext(Dispatchers.IO) { sync() } }
-            report("Synced", automatic)
+            report(context.stringResource(MR.strings.sync_succeeded), automatic)
             Result.success()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Sync failed" }
-            report("Sync failed: ${e.message}", automatic)
+            val reason = if (e is SyncV2UnsupportedException) {
+                context.stringResource(MR.strings.sync_no_v2)
+            } else {
+                e.message.orEmpty()
+            }
+            report(context.stringResource(MR.strings.sync_failed, reason), automatic)
             // A failed job would take the ones queued behind it down too
             if (automatic) Result.success() else Result.failure()
         }
@@ -111,7 +119,7 @@ class SyncWorker(private val context: Context, workerParams: WorkerParameters) :
         // A bare address is a server on the local network
         val host = if (address.isEmpty() || "://" in address) address else "http://$address"
         val apiKey = syncPreferences.apiKey.get().trim()
-        check(host.isNotEmpty() && apiKey.isNotEmpty()) { "Set the server address and API key first" }
+        check(host.isNotEmpty() && apiKey.isNotEmpty()) { context.stringResource(MR.strings.sync_not_configured) }
 
         if (!syncPreferences.legacySync.get()) return syncV2(host, apiKey)
 
@@ -121,7 +129,7 @@ class SyncWorker(private val context: Context, workerParams: WorkerParameters) :
             val etag = pullAndMerge(url, apiKey)
             if (push(url, apiKey, etag)) return
         }
-        error("Another device kept syncing at the same time, try again")
+        error(context.stringResource(MR.strings.sync_conflict))
     }
 
     private suspend fun syncV2(host: String, apiKey: String) {
@@ -139,7 +147,9 @@ class SyncWorker(private val context: Context, workerParams: WorkerParameters) :
                 file.writeBytes(body)
                 val failed = backupRestorerFactory.create(notifier = notifier, isSync = true)
                     .restore(Uri.fromFile(file), RESTORE_OPTIONS, RestoreMerge.HIGHEST_VERSION)
-                check(failed == 0) { "$failed entries couldn't be restored" }
+                check(failed == 0) {
+                    context.pluralStringResource(MR.plurals.sync_restore_failed, failed, failed)
+                }
             },
         )
 
