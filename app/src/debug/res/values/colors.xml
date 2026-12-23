@@ -2,4 +2,6 @@
 <resources>
     <color name="accent_blue">#7EBBED</color>
     <color name="icon_background">#2E3943</color>
+    <!-- Tells a debug build apart from a release installed next to it -->
+    <color name="ic_launcher_background">#1E5A8C</color>
 </resources>
