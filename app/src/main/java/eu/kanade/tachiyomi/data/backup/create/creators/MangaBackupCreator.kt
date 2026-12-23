@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import mihon.core.common.extensions.toByteArray
 import mihon.core.common.extensions.toEpochMillisOrZero
+import tachiyomi.domain.backup.repository.ModificationTimeRepository
 import tachiyomi.domain.category.repository.CategoryRepository
 import tachiyomi.domain.chapter.repository.ChapterRepository
 import tachiyomi.domain.history.repository.HistoryRepository
@@ -27,6 +28,7 @@ class MangaBackupCreator(
     private val categoryRepository: CategoryRepository,
     private val historyRepository: HistoryRepository,
     private val trackRepository: TrackRepository,
+    private val modificationTimeRepository: ModificationTimeRepository,
 ) {
 
     /**
@@ -56,14 +58,21 @@ class MangaBackupCreator(
         val tracksByMangaId = if (options.tracking) trackRepository.getTracksByMangaIds(mangaIds) else emptyMap()
         val historyByMangaId = if (options.history) historyRepository.getHistoryByMangaIds(mangaIds) else emptyMap()
 
+        val libraryModifiedAt = modificationTimeRepository.getLibraryModifiedAt(mangaIds)
+        val progressModifiedAt = modificationTimeRepository.getProgressModifiedAt(mangaIds)
+
         return mangas.map { manga ->
             val mangaObject = manga.toBackupManga()
             val chapters = chaptersByMangaId[manga.id].orEmpty()
 
             mangaObject.excludedScanlators = excludedScanlatorsByMangaId[manga.id].orEmpty()
+            mangaObject.favoriteModifiedAt = libraryModifiedAt[manga.id]
 
             if (options.chapters) {
-                mangaObject.chapters = chapters.map { it.toBackupChapter() }
+                val modifiedAt = progressModifiedAt[manga.id].orEmpty()
+                mangaObject.chapters = chapters.map { chapter ->
+                    chapter.toBackupChapter().also { it.lastModifiedAt = modifiedAt[chapter.url] ?: 0 }
+                }
             }
 
             if (options.categories) {

@@ -46,6 +46,7 @@ import eu.kanade.tachiyomi.data.backup.create.BackupCreateWorker
 import eu.kanade.tachiyomi.data.backup.restore.BackupRestoreWorker
 import eu.kanade.tachiyomi.data.export.LibraryExporter
 import eu.kanade.tachiyomi.data.export.LibraryExporter.ExportOptions
+import eu.kanade.tachiyomi.data.sync.SyncWorker
 import eu.kanade.tachiyomi.util.system.DeviceUtil
 import eu.kanade.tachiyomi.util.system.launchOrToast
 import eu.kanade.tachiyomi.util.system.toast
@@ -106,8 +107,36 @@ data object SettingsDataScreen : SearchableSettings {
             Preference.PreferenceItem.InfoPreference(stringResource(MR.strings.pref_storage_location_info)),
 
             getBackupAndRestoreGroup(backupPreferences = backupPreferences),
+            getSyncGroup(),
             getDataGroup(),
             getExportGroup(),
+        )
+    }
+
+    @Composable
+    private fun getSyncGroup(): Preference.PreferenceGroup {
+        val context = LocalContext.current
+        val syncPreferences = remember { context.appGraph.syncPreferences }
+        val lastResult by syncPreferences.lastResult.collectAsState()
+
+        return Preference.PreferenceGroup(
+            title = "Sync (SyncYomi)",
+            preferenceItems = listOf(
+                Preference.PreferenceItem.EditTextPreference(
+                    preference = syncPreferences.serverUrl,
+                    title = "Server address",
+                ),
+                Preference.PreferenceItem.EditTextPreference(
+                    preference = syncPreferences.apiKey,
+                    title = "API key",
+                    subtitle = "From the SyncYomi web page",
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = "Sync now",
+                    subtitle = lastResult.ifEmpty { "Not synced yet" },
+                    onClick = { SyncWorker.start(context.workManager) },
+                ),
+            ),
         )
     }
 

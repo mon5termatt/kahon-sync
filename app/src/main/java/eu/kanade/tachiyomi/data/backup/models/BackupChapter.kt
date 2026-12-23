@@ -30,7 +30,8 @@ class BackupChapter(
     // chapterNumber is called number is 1.x
     @ProtoNumber(9) var chapterNumber: Float = 0F,
     @ProtoNumber(10) var sourceOrder: Long = 0,
-    // @ProtoNumber(11) var lastModifiedAt: Long, artifact of the abandoned sync attempt
+    // When read, bookmark or lastPageRead last changed, in seconds
+    @ProtoNumber(11) var lastModifiedAt: Long = 0,
     // @ProtoNumber(12) var version: Long, artifact of the abandoned sync attempt
     @ProtoNumber(13) var memo: ByteArray = JsonObjectEmptyBytes,
     @ProtoNumber(14) var volume: String? = null,

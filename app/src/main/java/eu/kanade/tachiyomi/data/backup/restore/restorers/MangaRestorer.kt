@@ -31,6 +31,7 @@ class MangaRestorer(
     suspend fun restore(
         backupMangas: List<BackupManga>,
         backupCategories: List<BackupCategory>,
+        isSync: Boolean = false,
     ) {
         val dbCategoriesByName = getCategories.await().associateBy { it.name }
         val backupCategoriesByOrder = backupCategories.associateBy { it.order }
@@ -56,10 +57,15 @@ class MangaRestorer(
                 },
                 tracks = backupManga.tracking.map { it.getTrackImpl() },
                 excludedScanlators = backupManga.excludedScanlators,
+                libraryModifiedAt = backupManga.favoriteModifiedAt ?: 0,
+                progressModifiedAt = backupManga.chapters
+                    .filter { it.lastModifiedAt > 0 }
+                    .groupBy { it.url }
+                    .mapValues { (_, copies) -> copies.maxOf { it.lastModifiedAt } },
             )
         }
 
-        restoreRepository.restoreManga(entries) { manga ->
+        restoreRepository.restoreManga(entries, newestWins = isSync) { manga ->
             fetchInterval.withFetchInterval(manga, now, timeZone, currentFetchWindow).apply {
                 // A next update still ahead was worked out with the chapters the backup came from
                 manga.nextUpdate

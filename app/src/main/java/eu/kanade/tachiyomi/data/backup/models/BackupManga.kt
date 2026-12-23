@@ -49,6 +49,7 @@ class BackupManga(
     @ProtoNumber(104) var history: List<BackupHistory> = emptyList(),
     @ProtoNumber(105) var updateStrategy: UpdateStrategy = UpdateStrategy.ALWAYS_UPDATE,
     // @ProtoNumber(106) var lastModifiedAt: Long, artifact of the abandoned sync attempt
+    // When favorite or categories last changed, in seconds
     @ProtoNumber(107) var favoriteModifiedAt: Long? = null,
     // Mihon values start here
     @ProtoNumber(108) var excludedScanlators: List<String> = emptyList(),

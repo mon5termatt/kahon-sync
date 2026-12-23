@@ -59,10 +59,16 @@ android {
         }
     }
 
-    externalNativeBuild {
-        cmake {
-            path = file("$projectDir/jni/CMakeLists.txt")
-            version = "4.1.2"
+    // Use libraries fetched by scripts/fetch-native.ps1 if present, otherwise compile them.
+    val prebuiltJni = file("$projectDir/prebuilt-jni")
+    if (prebuiltJni.isDirectory) {
+        sourceSets.getByName("main").jniLibs.directories.add(prebuiltJni.path)
+    } else {
+        externalNativeBuild {
+            cmake {
+                path = file("$projectDir/jni/CMakeLists.txt")
+                version = "4.1.2"
+            }
         }
     }
 
@@ -266,6 +272,8 @@ dependencies {
     implementation(libs.leakCanary.plumber)
 
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.sqldelight.async)
+    testImplementation(libs.sqldelight.sqliteDriver)
 }
 
 apollo {
@@ -391,7 +399,8 @@ val copyCaBundle = tasks.register<Copy>("copyCaBundle") {
 
 val updateFilterLists = tasks.register<Exec>("updateFilterLists") {
     workingDir = rootDir
-    commandLine("python3", "scripts/update_filter_lists.py")
+    val python = if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3"
+    commandLine(python, "scripts/update_filter_lists.py")
 }
 
 tasks.named("preBuild") {
