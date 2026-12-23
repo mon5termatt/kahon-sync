@@ -31,7 +31,7 @@ class SyncV2Client(
 
     fun checkSupported() {
         client.newCall(request("capabilities").build()).execute().use { response ->
-            if (response.code == HTTP_NOT_FOUND) throw IOException("This server doesn't support sync v2")
+            if (response.code == HTTP_NOT_FOUND) throw IOException("This server has no sync v2, turn on legacy sync")
             if (!response.isSuccessful) throw IOException("Server check failed with HTTP ${response.code}")
         }
     }

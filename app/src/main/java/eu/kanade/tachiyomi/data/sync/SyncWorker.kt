@@ -49,11 +49,10 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
- * Syncs the library with a SyncYomi server: pulls the shared copy, merges it into the local library with the
- * backup restorer, then pushes the result back.
+ * Syncs the library with a SyncYomi server.
  *
- * The restorer only ever adds progress (read stays read, the furthest page wins, favorites are kept), so marking
- * something unread or removing it from the library does not reach other devices.
+ * With protocol v2 this device sends what changed and the server merges it, see [SyncV2Session]. Legacy v1 pulls
+ * the shared copy, merges it with the backup restorer, then pushes the whole result back.
  */
 class SyncWorker(private val context: Context, workerParams: WorkerParameters) :
     CoroutineWorker(context, workerParams) {
@@ -114,7 +113,7 @@ class SyncWorker(private val context: Context, workerParams: WorkerParameters) :
         val apiKey = syncPreferences.apiKey.get().trim()
         check(host.isNotEmpty() && apiKey.isNotEmpty()) { "Set the server address and API key first" }
 
-        if (syncPreferences.useV2.get()) return syncV2(host, apiKey)
+        if (!syncPreferences.legacySync.get()) return syncV2(host, apiKey)
 
         val url = "$host/api/sync/content"
 
@@ -239,16 +238,20 @@ class SyncWorker(private val context: Context, workerParams: WorkerParameters) :
             )
         }
 
-        /** The hourly sync, for changes that couldn't be sent when the app was left. */
-        fun schedule(workManager: WorkManager, enabled: Boolean) {
-            if (!enabled) {
+        /**
+         * The background sync, for changes that couldn't be sent when the app was left.
+         *
+         * @param minutes how often, or 0 to stop.
+         */
+        fun schedule(workManager: WorkManager, minutes: Int) {
+            if (minutes == 0) {
                 workManager.cancelUniqueWork(TAG_PERIODIC)
                 return
             }
             workManager.enqueueUniquePeriodicWork(
                 TAG_PERIODIC,
                 ExistingPeriodicWorkPolicy.UPDATE,
-                PeriodicWorkRequestBuilder<SyncWorker>(1, TimeUnit.HOURS)
+                PeriodicWorkRequestBuilder<SyncWorker>(minutes.toLong(), TimeUnit.MINUTES)
                     .addTag(TAG)
                     .setInputData(workDataOf(KEY_AUTOMATIC to true))
                     .setConstraints(CONNECTED)

@@ -63,6 +63,7 @@ import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -212,7 +213,10 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         setAppCompatDelegateThemeMode(uiPreferences.themeMode.get())
 
         if (isMainProcess) {
-            syncPreferences.autoSync.changes()
+            combine(syncPreferences.autoSync.changes(), syncPreferences.syncInterval.changes()) { auto, minutes ->
+                if (auto) minutes else 0
+            }
+                .distinctUntilChanged()
                 .onEach { SyncWorker.schedule(workManager, it) }
                 .launchIn(scope)
             syncOnLibraryChanges()
@@ -286,7 +290,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
                 .drop(1)
                 // Marking a whole list of chapters is one sync, not hundreds
                 .debounce(3.seconds)
-                .collect { if (syncPreferences.useV2.get()) SyncWorker.onLibraryChanged(workManager) }
+                .collect { if (!syncPreferences.legacySync.get()) SyncWorker.onLibraryChanged(workManager) }
         }
     }
 

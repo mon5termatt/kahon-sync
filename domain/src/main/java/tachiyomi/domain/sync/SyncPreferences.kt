@@ -18,11 +18,14 @@ class SyncPreferences(
 
     val lastResult: Preference<String> = preferenceStore.getString(Preference.appStateKey("sync_last_result"), "")
 
-    /** Sync when the app is opened or left, and hourly. Does nothing until the server is set up. */
+    /** Sync without being asked. Does nothing until the server is set up. */
     val autoSync: Preference<Boolean> = preferenceStore.getBoolean("sync_automatically", true)
 
-    /** Protocol v2, where the server merges. Still being tested; v1 is what's used without it. */
-    val useV2: Preference<Boolean> = preferenceStore.getBoolean("sync_use_v2", false)
+    /** Minutes between automatic syncs in the background, 0 for none. */
+    val syncInterval: Preference<Int> = preferenceStore.getInt("sync_interval_minutes", 60)
+
+    /** Protocol v1, where this device does the merging. Only for servers that don't have v2. */
+    val legacySync: Preference<Boolean> = preferenceStore.getBoolean("sync_legacy", false)
 
     /** How a v2 server tells this device from the others. */
     val deviceId: Preference<String> = preferenceStore.getString(Preference.appStateKey("sync_device_id"), "")

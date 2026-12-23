@@ -118,6 +118,7 @@ data object SettingsDataScreen : SearchableSettings {
         val context = LocalContext.current
         val syncPreferences = remember { context.appGraph.syncPreferences }
         val lastResult by syncPreferences.lastResult.collectAsState()
+        val autoSync by syncPreferences.autoSync.collectAsState()
 
         return Preference.PreferenceGroup(
             title = "Sync (SyncYomi)",
@@ -134,12 +135,27 @@ data object SettingsDataScreen : SearchableSettings {
                 Preference.PreferenceItem.SwitchPreference(
                     preference = syncPreferences.autoSync,
                     title = "Sync automatically",
-                    subtitle = "After changes, when you open or leave the app, and every hour",
+                    subtitle = "After changes, when you open or leave the app, and in the background",
+                ),
+                Preference.PreferenceItem.ListPreference(
+                    preference = syncPreferences.syncInterval,
+                    entries = mapOf(
+                        0 to stringResource(MR.strings.off),
+                        15 to "Every 15 minutes",
+                        30 to "Every 30 minutes",
+                        60 to "Every hour",
+                        180 to "Every 3 hours",
+                        360 to "Every 6 hours",
+                        720 to "Every 12 hours",
+                        1440 to "Once a day",
+                    ),
+                    title = "Background sync interval",
+                    visible = autoSync,
                 ),
                 Preference.PreferenceItem.SwitchPreference(
-                    preference = syncPreferences.useV2,
-                    title = "Sync protocol v2 (testing)",
-                    subtitle = "The server does the merging. Try it with a separate API key first.",
+                    preference = syncPreferences.legacySync,
+                    title = "Legacy sync (v1)",
+                    subtitle = "For servers older than SyncYomi 1.9. This device does the merging.",
                 ),
                 Preference.PreferenceItem.TextPreference(
                     title = "Sync now",
