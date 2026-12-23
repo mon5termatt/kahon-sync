@@ -4,12 +4,20 @@ import eu.kanade.tachiyomi.data.backup.models.Backup
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
 import eu.kanade.tachiyomi.data.backup.models.BackupChapter
 import eu.kanade.tachiyomi.data.backup.models.BackupManga
+import io.kotest.matchers.longs.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import mihon.domain.extension.model.ExtensionStore
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import tachiyomi.domain.chapter.model.ChapterUpdate
 
 /** Sync protocol v2 against a real server. Skipped unless SYNCYOMI_BIN points to one. */
 class SyncV2ServerTest {
@@ -255,4 +263,111 @@ class SyncV2ServerTest {
             it.chapter().read shouldBe true
         }
     }
+
+    private val secondTitle = seed.copy(
+        backupManga = listOf(
+            BackupManga(source = SOURCE, url = "/title/2", title = "Second", dateAdded = 1, favorite = true),
+        ),
+        backupCategories = emptyList(),
+    )
+
+    @Test
+    fun `only what changed is sent`() = runTest {
+        val a = seeded("a")
+        a.restore(secondTitle)
+        a.sync()
+        a.lastSent.sorted() shouldBe listOf(URL, "/title/2")
+        a.sync()
+
+        a.setRead(true, url = "/chapter/2")
+        a.sync()
+        a.lastSent shouldBe listOf(URL)
+
+        a.sync()
+        a.lastSent shouldBe emptyList()
+
+        a.syncV2(server, everything = true)
+        a.lastSent.sorted() shouldBe listOf(URL, "/title/2")
+    }
+
+    @Test
+    fun `a change made while a sync is running goes with the next one`() = runTest {
+        val (a, b) = pair()
+        a.setRead(false)
+        a.duringSync = { a.setRead(true, url = "/chapter/2") }
+
+        a.sync()
+        a.sync()
+        b.sync()
+
+        a.lastSent shouldBe listOf(URL)
+        b.chapter().read shouldBe false
+        b.chapter("/chapter/2").read shouldBe true
+    }
+
+    @Test
+    fun `received changes don't keep asking for more syncs`() = runTest {
+        val (a, b) = pair()
+        a.setRead(false)
+        a.setCategories("Done")
+        a.addCategory("New")
+        a.sync()
+        b.sync()
+        // What was just restored counts as a change, and goes back once
+        b.sync()
+        val total = b.syncState.changeTotal().first()
+
+        repeat(3) {
+            b.sync()
+            a.sync()
+        }
+
+        b.syncState.changeTotal().first() shouldBe total
+        b.syncState.getUnsentChanges() shouldBe emptyMap()
+        b.lastSent shouldBe emptyList()
+    }
+
+    @Test
+    fun `marking and categorizing ask for a sync, turning a page does not`() = runTest {
+        val (a, _) = pair()
+        a.sync()
+        suspend fun total() = a.syncState.changeTotal().first()
+        var before = total()
+
+        val chapter = a.chapter()
+        a.chapters.update(ChapterUpdate(chapter.id) { lastPageRead = 3 })
+        total() shouldBe before
+        a.syncState.getUnsentChanges().keys shouldBe setOf(chapter.mangaId)
+
+        listOf<suspend () -> Unit>(
+            { a.setRead(false) },
+            { a.setFavorite(false) },
+            { a.setCategories("Done") },
+            { a.addCategory("New") },
+            { a.renameCategory("New", "Newer") },
+            { a.deleteCategory("Newer") },
+        ).forEach { change ->
+            change()
+            total() shouldBeGreaterThan before
+            before = total()
+        }
+    }
+
+    // What starts a sync is a flow, which only hears of the tables SQLDelight knows a query writes to
+    @Test
+    fun `a change is announced to whoever is watching`() = runTest {
+        val a = seeded("a")
+        val chapter = a.chapter("/chapter/2")
+        withContext(Dispatchers.Default) {
+            val seen = Channel<Long>(Channel.UNLIMITED)
+            val watching = launch { a.syncState.changeTotal().collect { seen.send(it) } }
+            val before = withTimeout(5_000) { seen.receive() }
+
+            a.chapters.update(ChapterUpdate(chapter.id) { read = true })
+
+            withTimeout(5_000) { while (seen.receive() <= before) Unit }
+            watching.cancel()
+        }
+    }
 }
+

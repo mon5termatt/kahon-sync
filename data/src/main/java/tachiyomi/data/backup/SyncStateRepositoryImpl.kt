@@ -6,7 +6,9 @@ import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesBinding
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
+import kotlinx.coroutines.flow.Flow
 import tachiyomi.data.Database
+import tachiyomi.data.subscribeToOne
 import tachiyomi.domain.backup.model.SyncCategory
 import tachiyomi.domain.backup.model.SyncStamp
 import tachiyomi.domain.backup.repository.SyncStateRepository
@@ -104,6 +106,22 @@ class SyncStateRepositoryImpl(
             // Renumbering above counted as a change, which it wasn't
             added.forEach { setState(it.id, it.uid, it.stamp) }
         }
+    }
+
+    override suspend fun getUnsentChanges(): Map<Long, Long> {
+        return database.sync_changeQueries.getChanges()
+            .awaitAsList()
+            .associate { it.manga_id to it.revision }
+    }
+
+    override suspend fun clearSentChanges(changes: Map<Long, Long>) {
+        database.transaction {
+            changes.forEach { (mangaId, revision) -> database.sync_changeQueries.clearChange(mangaId, revision) }
+        }
+    }
+
+    override fun changeTotal(): Flow<Long> {
+        return database.sync_changeQueries.getEventTotal().subscribeToOne()
     }
 
     private suspend fun setState(id: Long, uid: Long, stamp: SyncStamp) {

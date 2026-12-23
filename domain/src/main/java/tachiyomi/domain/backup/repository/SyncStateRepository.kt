@@ -1,5 +1,6 @@
 package tachiyomi.domain.backup.repository
 
+import kotlinx.coroutines.flow.Flow
 import tachiyomi.domain.backup.model.SyncCategory
 import tachiyomi.domain.backup.model.SyncStamp
 
@@ -26,4 +27,13 @@ interface SyncStateRepository {
      * deleted only if its UID is in [uploaded]; one made since the upload is not the server's to remove.
      */
     suspend fun applyCategories(serverCategories: List<SyncCategory>, uploaded: Set<Long>)
+
+    /** Titles changed since they were last sent, each with the revision it is at. */
+    suspend fun getUnsentChanges(): Map<Long, Long>
+
+    /** Forgets [changes], except for titles that have changed again since. */
+    suspend fun clearSentChanges(changes: Map<Long, Long>)
+
+    /** Goes up with every change worth syncing for straight away. */
+    fun changeTotal(): Flow<Long>
 }

@@ -14,7 +14,7 @@ import eu.kanade.tachiyomi.data.backup.models.Backup
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
 import eu.kanade.tachiyomi.data.backup.restore.restorers.ExtensionStoreRestorer
 import eu.kanade.tachiyomi.data.backup.restore.restorers.MangaRestorer
-import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.source.Source as MangaSource
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -25,6 +25,9 @@ import mihon.domain.extension.model.ExtensionStore
 import mihon.domain.extension.repository.ExtensionStoreRepository
 import okhttp3.OkHttpClient
 import okio.Buffer
+import okio.Source
+import okio.buffer
+import okio.gzip
 import tachiyomi.data.Database
 import tachiyomi.data.DatabaseBindings
 import tachiyomi.data.backup.RestoreRepositoryImpl
@@ -62,7 +65,7 @@ class SyncTestDevice(private val name: String = "Device") {
     val chapters = ChapterRepositoryImpl(database)
     val categories = CategoryRepositoryImpl(database)
     private val tracks = TrackRepositoryImpl(database)
-    private val syncState = SyncStateRepositoryImpl(database)
+    val syncState = SyncStateRepositoryImpl(database)
 
     val extensionStores = mutableListOf<ExtensionStore>()
     private val extensionStoreRepository = mockk<ExtensionStoreRepository> {
@@ -75,7 +78,7 @@ class SyncTestDevice(private val name: String = "Device") {
     }
 
     private val sourceManager = mockk<SourceManager> {
-        coEvery { getOrStub(any()) } returns mockk<Source> {
+        coEvery { getOrStub(any()) } returns mockk<MangaSource> {
             every { id } returns SOURCE
             every { name } returns "Source"
             every { language } returns "en"
@@ -108,6 +111,13 @@ class SyncTestDevice(private val name: String = "Device") {
 
     private var position = SyncPosition()
 
+    /** The titles in the last upload, by URL. */
+    var lastSent = emptyList<String>()
+        private set
+
+    /** Run once the next upload has been built, as something the user does during a sync would be. */
+    var duringSync: (suspend () -> Unit)? = null
+
     suspend fun restore(backup: Backup, merge: RestoreMerge = RestoreMerge.ADD) {
         restorer.restore(backup.backupManga, backup.backupCategories, merge)
     }
@@ -123,12 +133,19 @@ class SyncTestDevice(private val name: String = "Device") {
     }
 
     /** One v2 sync, restoring the way BackupRestorer does for it. */
-    suspend fun syncV2(server: TestServer) {
+    suspend fun syncV2(server: TestServer, everything: Boolean = false) {
         val session = SyncV2Session(
             client = SyncV2Client(OkHttpClient(), server.url, server.apiKey, SyncDevice(name, name, "test")),
             syncStateRepository = syncState,
             parser = ProtoBuf,
-            createUpload = { uploadCreator() },
+            createUpload = { only ->
+                uploadCreator(only).also { upload ->
+                    val reader = BackupReader(Buffer().write(upload).let { (it as Source).gzip().buffer() }, ProtoBuf)
+                    lastSent = buildList { while (reader.nextEntry()) add(reader.readEntry().url) }
+                    duringSync?.invoke()
+                    duringSync = null
+                }
+            },
             restore = { body ->
                 val reader = BackupReader(Buffer().write(body), ProtoBuf)
                 val entries = buildList { while (reader.nextEntry()) add(reader.readEntry()) }
@@ -138,7 +155,7 @@ class SyncTestDevice(private val name: String = "Device") {
                 metadata.backupExtensionStores.forEach { storeRestorer(it) }
             },
         )
-        position = session.sync(position)
+        position = session.sync(position, everything)
     }
 
     suspend fun addCategory(name: String) = categories.insert(NewCategory(name = name, flags = 0))

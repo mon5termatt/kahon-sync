@@ -18,6 +18,9 @@ class SyncPreferences(
 
     val lastResult: Preference<String> = preferenceStore.getString(Preference.appStateKey("sync_last_result"), "")
 
+    /** Sync when the app is opened or left, and hourly. Does nothing until the server is set up. */
+    val autoSync: Preference<Boolean> = preferenceStore.getBoolean("sync_automatically", true)
+
     /** Protocol v2, where the server merges. Still being tested; v1 is what's used without it. */
     val useV2: Preference<Boolean> = preferenceStore.getBoolean("sync_use_v2", false)
 

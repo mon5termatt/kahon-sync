@@ -187,8 +187,24 @@ class SyncMergeTest {
             "category_sync_inserted",
             "category_sync_updated",
             "category_sync_deleted",
+            "sync_chapter_marked",
+            "sync_chapter_page",
+            "sync_history_added",
+            "sync_history_updated",
+            "sync_manga_updated",
+            "sync_manga_category_added",
+            "sync_manga_category_removed",
+            "sync_track_added",
+            "sync_track_updated",
+            "sync_track_removed",
+            "sync_scanlator_excluded",
+            "sync_scanlator_included",
+            "sync_category_added",
+            "sync_category_changed",
+            "sync_category_removed",
         ).forEach { a.driver.execute(null, "DROP TRIGGER $it", 0) }
-        a.driver.execute(null, "DROP TABLE category_deletion", 0)
+        listOf("category_deletion", "sync_change", "sync_event")
+            .forEach { a.driver.execute(null, "DROP TABLE $it", 0) }
         listOf(
             "manga" to "state_library_modified_at",
             "manga" to "state_sync_version",
@@ -199,7 +215,7 @@ class SyncMergeTest {
             "category" to "state_sync_modified_at",
         ).forEach { (table, column) -> a.driver.execute(null, "ALTER TABLE $table DROP COLUMN $column", 0) }
 
-        Database.Schema.synchronous().migrate(a.driver, Database.Schema.version - 2, Database.Schema.version)
+        Database.Schema.synchronous().migrate(a.driver, Database.Schema.version - 3, Database.Schema.version)
 
         // What was already there outranks an untouched copy, and every category has an ID
         a.backup().backupManga.single().version shouldBe 1

@@ -132,6 +132,11 @@ data object SettingsDataScreen : SearchableSettings {
                     subtitle = "From the SyncYomi web page",
                 ),
                 Preference.PreferenceItem.SwitchPreference(
+                    preference = syncPreferences.autoSync,
+                    title = "Sync automatically",
+                    subtitle = "After changes, when you open or leave the app, and every hour",
+                ),
+                Preference.PreferenceItem.SwitchPreference(
                     preference = syncPreferences.useV2,
                     title = "Sync protocol v2 (testing)",
                     subtitle = "The server does the merging. Try it with a separate API key first.",

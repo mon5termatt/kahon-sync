@@ -3,11 +3,16 @@ package eu.kanade.tachiyomi.data.sync
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import dev.zacsweers.metro.Inject
 import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.data.backup.BackupNotifier
@@ -18,6 +23,8 @@ import eu.kanade.tachiyomi.data.backup.restore.RestoreOptions
 import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.protobuf.ProtoBuf
 import logcat.LogPriority
@@ -75,17 +82,29 @@ class SyncWorker(private val context: Context, workerParams: WorkerParameters) :
     override suspend fun doWork(): Result {
         graph.inject(this)
 
+        val automatic = inputData.getBoolean(KEY_AUTOMATIC, false)
+        if (automatic && !wantsAutomaticSync()) return Result.success()
+        notifier.silentRestore = automatic
+
         return try {
-            withContext(Dispatchers.IO) { sync() }
-            report("Synced")
+            // Opening the app, leaving it, the timer and the button can all ask at once
+            running.withLock { withContext(Dispatchers.IO) { sync() } }
+            report("Synced", automatic)
             Result.success()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Sync failed" }
-            report("Sync failed: ${e.message}")
-            Result.failure()
+            report("Sync failed: ${e.message}", automatic)
+            // A failed job would take the ones queued behind it down too
+            if (automatic) Result.success() else Result.failure()
         }
+    }
+
+    private fun wantsAutomaticSync(): Boolean {
+        return syncPreferences.autoSync.get() &&
+            syncPreferences.serverUrl.get().isNotBlank() &&
+            syncPreferences.apiKey.get().isNotBlank()
     }
 
     private suspend fun sync() {
@@ -115,7 +134,7 @@ class SyncWorker(private val context: Context, workerParams: WorkerParameters) :
             client = SyncV2Client(client, host, apiKey, device),
             syncStateRepository = syncStateRepository,
             parser = parser,
-            createUpload = { syncUploadCreator() },
+            createUpload = { only -> syncUploadCreator(only) },
             restore = { body ->
                 val file = File(context.cacheDir, "sync_remote.tachibk")
                 file.writeBytes(body)
@@ -133,7 +152,7 @@ class SyncWorker(private val context: Context, workerParams: WorkerParameters) :
         } else {
             SyncPosition()
         }
-        val next = session.sync(position)
+        val next = session.sync(position, everything = !inputData.getBoolean(KEY_SELECTIVE, false))
         syncPreferences.positionV2.set("$owner ${next.cursor} ${next.fullRequested}")
     }
 
@@ -181,13 +200,15 @@ class SyncWorker(private val context: Context, workerParams: WorkerParameters) :
         }
     }
 
-    private suspend fun report(message: String) {
+    private suspend fun report(message: String, automatic: Boolean) {
         val time = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date())
         syncPreferences.lastResult.set("$message ($time)")
-        withContext(Dispatchers.Main) { context.toast(message) }
+        if (!automatic) withContext(Dispatchers.Main) { context.toast(message) }
     }
 
     companion object {
+        private val running = Mutex()
+
         fun start(workManager: WorkManager) {
             workManager.enqueueUniqueWork(
                 TAG,
@@ -195,10 +216,54 @@ class SyncWorker(private val context: Context, workerParams: WorkerParameters) :
                 OneTimeWorkRequestBuilder<SyncWorker>().addTag(TAG).build(),
             )
         }
+
+        /** To send something that was just marked, favorited or recategorized. */
+        fun onLibraryChanged(workManager: WorkManager) =
+            startAutomatic(workManager, ExistingWorkPolicy.APPEND_OR_REPLACE)
+
+        /** To pick up what other devices did since. */
+        fun onAppOpened(workManager: WorkManager) = startAutomatic(workManager, ExistingWorkPolicy.KEEP)
+
+        /** To send what was just done here, so a sync that's already under way isn't enough. */
+        fun onAppLeft(workManager: WorkManager) = startAutomatic(workManager, ExistingWorkPolicy.APPEND_OR_REPLACE)
+
+        private fun startAutomatic(workManager: WorkManager, policy: ExistingWorkPolicy) {
+            workManager.enqueueUniqueWork(
+                TAG_AUTOMATIC,
+                policy,
+                OneTimeWorkRequestBuilder<SyncWorker>()
+                    .addTag(TAG)
+                    .setInputData(workDataOf(KEY_AUTOMATIC to true, KEY_SELECTIVE to true))
+                    .setConstraints(CONNECTED)
+                    .build(),
+            )
+        }
+
+        /** The hourly sync, for changes that couldn't be sent when the app was left. */
+        fun schedule(workManager: WorkManager, enabled: Boolean) {
+            if (!enabled) {
+                workManager.cancelUniqueWork(TAG_PERIODIC)
+                return
+            }
+            workManager.enqueueUniquePeriodicWork(
+                TAG_PERIODIC,
+                ExistingPeriodicWorkPolicy.UPDATE,
+                PeriodicWorkRequestBuilder<SyncWorker>(1, TimeUnit.HOURS)
+                    .addTag(TAG)
+                    .setInputData(workDataOf(KEY_AUTOMATIC to true))
+                    .setConstraints(CONNECTED)
+                    .build(),
+            )
+        }
     }
 }
 
 private const val TAG = "LibrarySync"
+private const val TAG_AUTOMATIC = "LibrarySyncAutomatic"
+private const val TAG_PERIODIC = "LibrarySyncPeriodic"
+private const val KEY_AUTOMATIC = "automatic"
+private const val KEY_SELECTIVE = "selective"
+private val CONNECTED = Constraints(requiredNetworkType = NetworkType.CONNECTED)
 private const val TOKEN_HEADER = "X-API-Token"
 private const val MAX_ATTEMPTS = 3
 private const val HTTP_NOT_FOUND = 404

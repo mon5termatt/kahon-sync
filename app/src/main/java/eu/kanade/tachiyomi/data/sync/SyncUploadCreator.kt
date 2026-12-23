@@ -28,7 +28,8 @@ class SyncUploadCreator(
     private val parser: ProtoBuf,
 ) {
 
-    suspend operator fun invoke(): ByteArray {
+    /** @param only the titles to include, or null for the whole library. All categories always go. */
+    suspend operator fun invoke(only: Set<Long>? = null): ByteArray {
         val compressed = Buffer()
         (compressed as okio.Sink).gzip().buffer().use { sink ->
             val writer = BackupWriter(sink, parser)
@@ -38,7 +39,8 @@ class SyncUploadCreator(
             val sharedOrders = categories.associate { it.order to (it.order.shl(32) or it.uid.and(0xFFFF_FFFF)) }
             categories.forEach { it.order = sharedOrders.getValue(it.order) }
             val sourceIds = mutableSetOf<Long>()
-            val entries = mangaRepository.getFavorites() + mangaRepository.getReadMangaNotInLibrary()
+            val entries = (mangaRepository.getFavorites() + mangaRepository.getReadMangaNotInLibrary())
+                .filter { only == null || it.id in only }
             mangaBackupCreator(entries, BackupOptions()).collect { manga ->
                 manga.categories = manga.categories.mapNotNull { sharedOrders[it] }
                 writer.writeEntry(manga)
