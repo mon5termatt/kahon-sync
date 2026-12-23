@@ -12,10 +12,9 @@ data class RestoredManga(
     val history: List<RestoredHistory>,
     val tracks: List<Track>,
     val excludedScanlators: List<String>,
-    /** In seconds, 0 if unknown. */
-    val libraryModifiedAt: Long = 0,
-    /** In seconds by chapter URL, missing if unknown. */
-    val progressModifiedAt: Map<String, Long> = emptyMap(),
+    val libraryStamp: SyncStamp = SyncStamp(),
+    /** By chapter URL, missing if never changed. */
+    val progressStamps: Map<String, SyncStamp> = emptyMap(),
 )
 
 data class RestoredHistory(

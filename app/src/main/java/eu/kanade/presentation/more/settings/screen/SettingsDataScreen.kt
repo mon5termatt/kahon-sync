@@ -131,6 +131,11 @@ data object SettingsDataScreen : SearchableSettings {
                     title = "API key",
                     subtitle = "From the SyncYomi web page",
                 ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = syncPreferences.useV2,
+                    title = "Sync protocol v2 (testing)",
+                    subtitle = "The server does the merging. Try it with a separate API key first.",
+                ),
                 Preference.PreferenceItem.TextPreference(
                     title = "Sync now",
                     subtitle = lastResult.ifEmpty { "Not synced yet" },

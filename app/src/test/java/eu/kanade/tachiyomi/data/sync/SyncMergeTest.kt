@@ -1,44 +1,18 @@
 package eu.kanade.tachiyomi.data.sync
 
 import app.cash.sqldelight.async.coroutines.awaitAsList
-import app.cash.sqldelight.async.coroutines.awaitAsOne
 import app.cash.sqldelight.async.coroutines.synchronous
-import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
-import eu.kanade.tachiyomi.data.backup.create.BackupOptions
-import eu.kanade.tachiyomi.data.backup.create.creators.MangaBackupCreator
 import eu.kanade.tachiyomi.data.backup.models.Backup
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
 import eu.kanade.tachiyomi.data.backup.models.BackupChapter
 import eu.kanade.tachiyomi.data.backup.models.BackupManga
-import eu.kanade.tachiyomi.data.backup.restore.restorers.MangaRestorer
 import io.kotest.matchers.shouldBe
-import io.mockk.coEvery
-import io.mockk.every
-import io.mockk.mockk
-import kotlinx.coroutines.flow.toList
+import io.kotest.matchers.shouldNotBe
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.protobuf.ProtoBuf
 import org.junit.jupiter.api.Test
 import tachiyomi.data.Database
-import tachiyomi.data.DatabaseBindings
-import tachiyomi.data.backup.ModificationTimeRepositoryImpl
-import tachiyomi.data.backup.RestoreRepositoryImpl
-import tachiyomi.data.category.CategoryRepositoryImpl
-import tachiyomi.data.chapter.ChapterRepositoryImpl
-import tachiyomi.data.history.HistoryRepositoryImpl
-import tachiyomi.data.manga.MangaRepositoryImpl
-import tachiyomi.data.track.TrackRepositoryImpl
-import tachiyomi.domain.category.interactor.GetCategories
-import tachiyomi.domain.category.model.NewCategory
-import tachiyomi.domain.chapter.interactor.GetChaptersByMangaId
-import tachiyomi.domain.chapter.model.Chapter
-import tachiyomi.domain.chapter.model.ChapterUpdate
-import tachiyomi.domain.manga.interactor.FetchInterval
-import tachiyomi.domain.manga.model.Manga
-import tachiyomi.domain.manga.model.MangaUpdate
-import tachiyomi.domain.source.service.SourceManager
-import java.util.Properties
-import kotlin.time.Clock
+import tachiyomi.domain.backup.model.RestoreMerge
 
 /**
  * Two devices with real databases, syncing the way SyncWorker does: restore what the server holds, then push.
@@ -47,92 +21,13 @@ class SyncMergeTest {
 
     private var server: ByteArray? = null
 
-    private class Device {
-        val driver = JdbcSqliteDriver(
-            JdbcSqliteDriver.IN_MEMORY,
-            Properties().apply { put("foreign_keys", "true") },
-        ).also { Database.Schema.synchronous().create(it) }
-        val database = DatabaseBindings.providesDatabase(driver)
-        val manga = MangaRepositoryImpl(database)
-        val chapters = ChapterRepositoryImpl(database)
-        val categories = CategoryRepositoryImpl(database)
-        private val tracks = TrackRepositoryImpl(database)
-
-        private val restorer = MangaRestorer(
-            restoreRepository = RestoreRepositoryImpl(database, manga, chapters, tracks, categories),
-            getCategories = GetCategories(categories),
-            fetchInterval = FetchInterval(GetChaptersByMangaId(chapters)),
-            sourceManager = mockk<SourceManager> {
-                coEvery { getOrStub(any()) } returns mockk { every { language } returns "en" }
-            },
-        )
-        private val creator = MangaBackupCreator(
-            mangaRepository = manga,
-            chapterRepository = chapters,
-            categoryRepository = categories,
-            historyRepository = HistoryRepositoryImpl(database),
-            trackRepository = tracks,
-            modificationTimeRepository = ModificationTimeRepositoryImpl(database),
-        )
-
-        suspend fun restore(backup: Backup, isSync: Boolean) {
-            restorer.restore(backup.backupManga, backup.backupCategories, isSync)
-        }
-
-        suspend fun backup(): Backup {
-            val entries = manga.getFavorites() + manga.getReadMangaNotInLibrary()
-            return Backup(
-                backupManga = creator(entries, BackupOptions()).toList(),
-                backupCategories = categories.getAll()
-                    .map { BackupCategory(name = it.name, order = it.order, flags = it.flags) },
-            )
-        }
-
-        suspend fun addCategory(name: String) = categories.insert(NewCategory(name = name, flags = 0))
-
-        suspend fun entry(): Manga = manga.getMangaByUrlAndSourceId(URL, SOURCE)!!
-
-        suspend fun chapter(): Chapter = chapters.getChapterByMangaId(entry().id).single()
-
-        suspend fun categoryNames(): List<String> =
-            categories.getCategoriesByMangaIds(listOf(entry().id)).values.flatten().map { it.name }.sorted()
-
-        suspend fun setRead(read: Boolean, at: Long) {
-            val chapter = chapter()
-            chapters.update(ChapterUpdate(chapter.id) { this.read = read })
-            // The trigger stamps the current time; replace it to control the order of events
-            val stamped = database.chapterQueries.getProgressModifiedAtByMangaIds(listOf(chapter.mangaId))
-                .awaitAsList()
-            check(stamped.single().state_progress_modified_at > 1_000_000) { "Change was not recorded" }
-            database.chapterQueries.setProgressModifiedAt(at, chapter.id)
-        }
-
-        suspend fun setFavorite(favorite: Boolean, at: Long) {
-            val id = entry().id
-            manga.update(MangaUpdate(id) { favoriteAt = if (favorite) Clock.System.now() else null })
-            stampLibrary(id, at)
-        }
-
-        suspend fun setCategories(vararg names: String, at: Long) {
-            val id = entry().id
-            val ids = categories.getAll().filter { it.name in names }.map { it.id }
-            manga.setMangaCategories(id, ids)
-            stampLibrary(id, at)
-        }
-
-        private suspend fun stampLibrary(id: Long, at: Long) {
-            check(database.mangaQueries.getLibraryModifiedAt(id).awaitAsOne() > 1_000_000) { "Change was not recorded" }
-            database.mangaQueries.setLibraryModifiedAt(at, id)
-        }
-    }
-
-    private suspend fun Device.sync() {
-        server?.let { restore(ProtoBuf.decodeFromByteArray(Backup.serializer(), it), isSync = true) }
+    private suspend fun SyncTestDevice.sync() {
+        server?.let { restore(ProtoBuf.decodeFromByteArray(Backup.serializer(), it), RestoreMerge.NEWEST_CHANGE) }
         server = ProtoBuf.encodeToByteArray(Backup.serializer(), backup())
     }
 
     /** Two devices holding the same library entry, never changed on either. */
-    private suspend fun pair(read: Boolean = false): Pair<Device, Device> {
+    private suspend fun pair(read: Boolean = false): Pair<SyncTestDevice, SyncTestDevice> {
         val seed = Backup(
             backupManga = listOf(
                 BackupManga(
@@ -146,11 +41,11 @@ class SyncMergeTest {
             ),
             backupCategories = listOf(BackupCategory(name = "Reading", order = 1)),
         )
-        val devices = Device() to Device()
+        val devices = SyncTestDevice() to SyncTestDevice()
         devices.toList().forEach { device ->
             device.addCategory("Reading")
             device.addCategory("Done")
-            device.restore(seed, isSync = false)
+            device.restore(seed)
         }
         return devices
     }
@@ -271,7 +166,7 @@ class SyncMergeTest {
         val old = a.backup()
         a.setRead(true, at = 1000)
 
-        a.restore(old, isSync = false)
+        a.restore(old)
 
         a.chapter().read shouldBe true
     }
@@ -285,21 +180,37 @@ class SyncMergeTest {
             "manga_category_added",
             "manga_category_removed",
             "chapter_progress_modified",
+            "manga_sync_version",
+            "manga_category_added_version",
+            "manga_category_removed_version",
+            "chapter_sync_version",
+            "category_sync_inserted",
+            "category_sync_updated",
+            "category_sync_deleted",
         ).forEach { a.driver.execute(null, "DROP TRIGGER $it", 0) }
-        a.driver.execute(null, "ALTER TABLE manga DROP COLUMN state_library_modified_at", 0)
-        a.driver.execute(null, "ALTER TABLE chapter DROP COLUMN state_progress_modified_at", 0)
+        a.driver.execute(null, "DROP TABLE category_deletion", 0)
+        listOf(
+            "manga" to "state_library_modified_at",
+            "manga" to "state_sync_version",
+            "chapter" to "state_progress_modified_at",
+            "chapter" to "state_sync_version",
+            "category" to "state_sync_uid",
+            "category" to "state_sync_version",
+            "category" to "state_sync_modified_at",
+        ).forEach { (table, column) -> a.driver.execute(null, "ALTER TABLE $table DROP COLUMN $column", 0) }
 
-        Database.Schema.synchronous().migrate(a.driver, Database.Schema.version - 1, Database.Schema.version)
+        Database.Schema.synchronous().migrate(a.driver, Database.Schema.version - 2, Database.Schema.version)
 
+        // What was already there outranks an untouched copy, and every category has an ID
+        a.backup().backupManga.single().version shouldBe 1
+        a.backup().backupManga.single().chapters.single().version shouldBe 1
+        a.database.categoryQueries.getSyncCategories().awaitAsList().forEach {
+            it.state_sync_uid shouldNotBe 0L
+        }
         // Each of these fails unless the change gets recorded
         a.setRead(false, at = 1000)
         a.setFavorite(false, at = 1000)
         a.setCategories(at = 1000)
         a.chapter().read shouldBe false
-    }
-
-    private companion object {
-        const val SOURCE = 1L
-        const val URL = "/title/1"
     }
 }

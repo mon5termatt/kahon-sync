@@ -5,8 +5,10 @@ import eu.kanade.tachiyomi.data.backup.models.BackupCategory
 import eu.kanade.tachiyomi.data.backup.models.BackupManga
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import tachiyomi.domain.backup.model.RestoreMerge
 import tachiyomi.domain.backup.model.RestoredHistory
 import tachiyomi.domain.backup.model.RestoredManga
+import tachiyomi.domain.backup.model.SyncStamp
 import tachiyomi.domain.backup.repository.RestoreRepository
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.manga.interactor.FetchInterval
@@ -31,7 +33,7 @@ class MangaRestorer(
     suspend fun restore(
         backupMangas: List<BackupManga>,
         backupCategories: List<BackupCategory>,
-        isSync: Boolean = false,
+        merge: RestoreMerge = RestoreMerge.ADD,
     ) {
         val dbCategoriesByName = getCategories.await().associateBy { it.name }
         val backupCategoriesByOrder = backupCategories.associateBy { it.order }
@@ -57,15 +59,22 @@ class MangaRestorer(
                 },
                 tracks = backupManga.tracking.map { it.getTrackImpl() },
                 excludedScanlators = backupManga.excludedScanlators,
-                libraryModifiedAt = backupManga.favoriteModifiedAt ?: 0,
-                progressModifiedAt = backupManga.chapters
-                    .filter { it.lastModifiedAt > 0 }
+                libraryStamp = SyncStamp(
+                    version = backupManga.version,
+                    modifiedAt = if (merge == RestoreMerge.HIGHEST_VERSION) {
+                        backupManga.lastModifiedAt
+                    } else {
+                        backupManga.favoriteModifiedAt ?: 0
+                    },
+                ),
+                progressStamps = backupManga.chapters
+                    .filter { it.version > 0 || it.lastModifiedAt > 0 }
                     .groupBy { it.url }
-                    .mapValues { (_, copies) -> copies.maxOf { it.lastModifiedAt } },
+                    .mapValues { (_, copies) -> copies.maxOf { SyncStamp(it.version, it.lastModifiedAt) } },
             )
         }
 
-        restoreRepository.restoreManga(entries, newestWins = isSync) { manga ->
+        restoreRepository.restoreManga(entries, merge) { manga ->
             fetchInterval.withFetchInterval(manga, now, timeZone, currentFetchWindow).apply {
                 // A next update still ahead was worked out with the chapters the backup came from
                 manga.nextUpdate

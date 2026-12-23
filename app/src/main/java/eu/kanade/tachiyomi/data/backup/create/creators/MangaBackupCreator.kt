@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import mihon.core.common.extensions.toByteArray
 import mihon.core.common.extensions.toEpochMillisOrZero
-import tachiyomi.domain.backup.repository.ModificationTimeRepository
+import tachiyomi.domain.backup.repository.SyncStateRepository
 import tachiyomi.domain.category.repository.CategoryRepository
 import tachiyomi.domain.chapter.repository.ChapterRepository
 import tachiyomi.domain.history.repository.HistoryRepository
@@ -28,7 +28,7 @@ class MangaBackupCreator(
     private val categoryRepository: CategoryRepository,
     private val historyRepository: HistoryRepository,
     private val trackRepository: TrackRepository,
-    private val modificationTimeRepository: ModificationTimeRepository,
+    private val syncStateRepository: SyncStateRepository,
 ) {
 
     /**
@@ -58,20 +58,28 @@ class MangaBackupCreator(
         val tracksByMangaId = if (options.tracking) trackRepository.getTracksByMangaIds(mangaIds) else emptyMap()
         val historyByMangaId = if (options.history) historyRepository.getHistoryByMangaIds(mangaIds) else emptyMap()
 
-        val libraryModifiedAt = modificationTimeRepository.getLibraryModifiedAt(mangaIds)
-        val progressModifiedAt = modificationTimeRepository.getProgressModifiedAt(mangaIds)
+        val libraryStamps = syncStateRepository.getLibraryStamps(mangaIds)
+        val progressStamps = syncStateRepository.getProgressStamps(mangaIds)
 
         return mangas.map { manga ->
             val mangaObject = manga.toBackupManga()
             val chapters = chaptersByMangaId[manga.id].orEmpty()
 
             mangaObject.excludedScanlators = excludedScanlatorsByMangaId[manga.id].orEmpty()
-            mangaObject.favoriteModifiedAt = libraryModifiedAt[manga.id]
+            libraryStamps[manga.id]?.let { stamp ->
+                mangaObject.favoriteModifiedAt = stamp.modifiedAt.takeIf { it > 0 }
+                mangaObject.lastModifiedAt = stamp.modifiedAt
+                mangaObject.version = stamp.version
+            }
 
             if (options.chapters) {
-                val modifiedAt = progressModifiedAt[manga.id].orEmpty()
+                val stamps = progressStamps[manga.id].orEmpty()
                 mangaObject.chapters = chapters.map { chapter ->
-                    chapter.toBackupChapter().also { it.lastModifiedAt = modifiedAt[chapter.url] ?: 0 }
+                    chapter.toBackupChapter().also {
+                        val stamp = stamps[chapter.url] ?: return@also
+                        it.lastModifiedAt = stamp.modifiedAt
+                        it.version = stamp.version
+                    }
                 }
             }
 

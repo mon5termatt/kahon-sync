@@ -2,12 +2,14 @@ package eu.kanade.tachiyomi.data.sync
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import dev.zacsweers.metro.Inject
+import eu.kanade.tachiyomi.BuildConfig
 import eu.kanade.tachiyomi.data.backup.BackupNotifier
 import eu.kanade.tachiyomi.data.backup.create.BackupCreator
 import eu.kanade.tachiyomi.data.backup.create.BackupOptions
@@ -17,6 +19,7 @@ import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.protobuf.ProtoBuf
 import logcat.LogPriority
 import mihon.app.di.AppGraph
 import mihon.core.metro.metroGraph
@@ -28,11 +31,14 @@ import okio.buffer
 import okio.gzip
 import okio.source
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.backup.model.RestoreMerge
+import tachiyomi.domain.backup.repository.SyncStateRepository
 import tachiyomi.domain.sync.SyncPreferences
 import java.io.File
 import java.io.IOException
 import java.text.DateFormat
 import java.util.Date
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
@@ -54,6 +60,12 @@ class SyncWorker(private val context: Context, workerParams: WorkerParameters) :
     @Inject private lateinit var notifier: BackupNotifier
 
     @Inject private lateinit var syncPreferences: SyncPreferences
+
+    @Inject private lateinit var syncStateRepository: SyncStateRepository
+
+    @Inject private lateinit var syncUploadCreator: SyncUploadCreator
+
+    @Inject private lateinit var parser: ProtoBuf
 
     private val client = OkHttpClient.Builder()
         .readTimeout(2, TimeUnit.MINUTES)
@@ -77,9 +89,13 @@ class SyncWorker(private val context: Context, workerParams: WorkerParameters) :
     }
 
     private suspend fun sync() {
-        val host = syncPreferences.serverUrl.get().trim().trimEnd('/')
+        val address = syncPreferences.serverUrl.get().trim().trimEnd('/')
+        // A bare address is a server on the local network
+        val host = if (address.isEmpty() || "://" in address) address else "http://$address"
         val apiKey = syncPreferences.apiKey.get().trim()
         check(host.isNotEmpty() && apiKey.isNotEmpty()) { "Set the server address and API key first" }
+
+        if (syncPreferences.useV2.get()) return syncV2(host, apiKey)
 
         val url = "$host/api/sync/content"
 
@@ -88,6 +104,37 @@ class SyncWorker(private val context: Context, workerParams: WorkerParameters) :
             if (push(url, apiKey, etag)) return
         }
         error("Another device kept syncing at the same time, try again")
+    }
+
+    private suspend fun syncV2(host: String, apiKey: String) {
+        val deviceId = syncPreferences.deviceId.get().ifEmpty {
+            UUID.randomUUID().toString().also { syncPreferences.deviceId.set(it) }
+        }
+        val device = SyncDevice(deviceId, Build.MODEL, BuildConfig.VERSION_NAME)
+        val session = SyncV2Session(
+            client = SyncV2Client(client, host, apiKey, device),
+            syncStateRepository = syncStateRepository,
+            parser = parser,
+            createUpload = { syncUploadCreator() },
+            restore = { body ->
+                val file = File(context.cacheDir, "sync_remote.tachibk")
+                file.writeBytes(body)
+                val failed = backupRestorerFactory.create(notifier = notifier, isSync = true)
+                    .restore(Uri.fromFile(file), RESTORE_OPTIONS, RestoreMerge.HIGHEST_VERSION)
+                check(failed == 0) { "$failed entries couldn't be restored" }
+            },
+        )
+
+        // The server's history means nothing to another server or API key
+        val owner = "$host\n$apiKey".hashCode().toString()
+        val saved = syncPreferences.positionV2.get().split(' ')
+        val position = if (saved.size == 3 && saved[0] == owner) {
+            SyncPosition(saved[1].toLong(), saved[2].toBoolean())
+        } else {
+            SyncPosition()
+        }
+        val next = session.sync(position)
+        syncPreferences.positionV2.set("$owner ${next.cursor} ${next.fullRequested}")
     }
 
     /**

@@ -17,4 +17,12 @@ class SyncPreferences(
     val apiKey: Preference<String> = preferenceStore.getString(Preference.privateKey("sync_api_key"), "")
 
     val lastResult: Preference<String> = preferenceStore.getString(Preference.appStateKey("sync_last_result"), "")
+
+    /** Protocol v2, where the server merges. Still being tested; v1 is what's used without it. */
+    val useV2: Preference<Boolean> = preferenceStore.getBoolean("sync_use_v2", false)
+
+    /** How a v2 server tells this device from the others. */
+    val deviceId: Preference<String> = preferenceStore.getString(Preference.appStateKey("sync_device_id"), "")
+
+    val positionV2: Preference<String> = preferenceStore.getString(Preference.appStateKey("sync_position_v2"), "")
 }
